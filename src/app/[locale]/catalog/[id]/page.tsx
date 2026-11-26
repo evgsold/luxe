@@ -9,12 +9,14 @@ import {
   Star,
 } from "lucide-react"
 import Link from "next/link"
+import { getCurrencyPreference, getExchangeRates } from "@/actions/currency"
 import {
   getAllProducts,
   getApprovedReviews,
   getProductById,
   submitProductReview,
 } from "@/actions/products"
+import { CurrencySwitcher, PriceValue } from "@/components/currency-ui"
 
 export const dynamic = "force-dynamic"
 
@@ -29,16 +31,16 @@ const specLabels: Record<string, string> = {
 
 export default async function ProductPage({
   params,
-  searchParams,
+  searchParams = {},
 }: {
-  params: Promise<{ locale?: string; id: string }>
-  searchParams: Promise<{ reviewStatus?: string; reviewError?: string }>
+  params: { locale?: string; id: string }
+  searchParams?: { reviewStatus?: string; reviewError?: string }
 }) {
-  const { locale, id } = await params
-  const sp = await searchParams
+  const { locale, id } = params
+  const sp = searchParams
   const safeLocale = locale?.replace(/[^a-zA-Z-]/g, "") || ""
   const catalogBase = safeLocale ? `/${safeLocale}/catalog` : "/catalog"
-  const contactHref = safeLocale ? `/${safeLocale}/contact` : "/contact"
+  const privacyHref = safeLocale ? `/${safeLocale}/privacy` : "/privacy"
 
   const product = await getProductById(id)
 
@@ -46,9 +48,15 @@ export default async function ProductPage({
     notFound()
   }
 
-  const [allProducts, { reviews, summary }] = await Promise.all([
+  const contactHref = safeLocale
+    ? `/${safeLocale}/contact?productId=${product.id}`
+    : `/contact?productId=${product.id}`
+
+  const [allProducts, { reviews, summary }, currency, ratesData] = await Promise.all([
     getAllProducts(),
     getApprovedReviews(product.id),
+    getCurrencyPreference(),
+    getExchangeRates(),
   ])
 
   const relatedProducts = allProducts
@@ -64,7 +72,12 @@ export default async function ProductPage({
 
   async function submitReviewAction(formData: FormData) {
     "use server"
-    const base = locale ? `/${locale}/catalog/${product!.id}` : `/catalog/${product!.id}`
+    const formLocale = String(formData.get("locale") ?? "").replace(/[^a-zA-Z-]/g, "")
+    const formProductId = String(formData.get("productId") ?? "")
+    const base = formLocale
+      ? `/${formLocale}/catalog/${formProductId}`
+      : `/catalog/${formProductId}`
+
     const res = await submitProductReview(formData)
     if (!res.ok) {
       redirect(`${base}?reviewError=${encodeURIComponent(res.error ?? "Ошибка")}#reviews`)
@@ -125,26 +138,26 @@ export default async function ProductPage({
   `
 
   return (
-    <div className="min-h-screen bg-[#FAF7F2] text-[#2C2416] pb-36 lg:pb-16 selection:bg-[#C17B5C]/20 selection:text-[#2C2416] overflow-x-hidden">
+    <div className="min-h-screen bg-[#FAF7F2] text-[#2C2416] pb-28 lg:pb-16 selection:bg-[#C17B5C]/20 selection:text-[#2C2416] overflow-x-hidden">
       <style>{galleryCss}</style>
 
-      {/* Хлебные крошки */}
-      <div className="pt-4 pb-2 px-4 sm:px-8 lg:px-16 max-w-7xl mx-auto">
-        <nav className="flex items-center gap-2 text-[11px] uppercase tracking-wider text-[#8C7E72]">
-          <Link href="/catalog" className="hover:text-[#C17B5C] transition-colors">
+      {/* Хлебные крошки + валюта */}
+      <div className="pt-3 pb-2 sm:pt-5 sm:pb-3 px-4 sm:px-8 lg:px-16 max-w-7xl mx-auto flex items-center justify-between gap-2">
+        <nav className="flex items-center gap-2 text-[11px] uppercase tracking-wider text-[#8C7E72] min-w-0">
+          <Link href={catalogBase} className="hover:text-[#C17B5C] transition-colors shrink-0">
             Каталог
           </Link>
-          <span className="text-[#8C7E72]/60">/</span>
-          <span className="text-[#2C2416] font-medium truncate max-w-[220px]">
-            {product.name}
-          </span>
+          <span className="text-[#8C7E72]/60 shrink-0">/</span>
+          <span className="text-[#2C2416] font-medium truncate">{product.name}</span>
         </nav>
+
+        <CurrencySwitcher initialCurrency={currency} initialRates={ratesData} compact />
       </div>
 
       {/* Основной блок */}
-      <section className="pb-10 sm:pb-20 px-4 sm:px-8 lg:px-16 border-b border-[#E8DCC8]/60">
+      <section className="pb-8 sm:pb-20 px-4 sm:px-8 lg:px-16 border-b border-[#E8DCC8]/60">
         <div className="container mx-auto max-w-7xl">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-16 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-8 lg:gap-16 items-start">
             {/* Галерея */}
             <div className="lg:col-span-7 space-y-3">
               {images.map((_, index) => (
@@ -173,7 +186,10 @@ export default async function ProductPage({
                           src={image || "/placeholder.svg"}
                           alt={product.name}
                           draggable={false}
-                          className="block w-auto h-auto max-w-full max-h-[58vh] sm:max-h-[76vh] select-none"
+                          decoding="async"
+                          loading={index === 0 ? "eager" : "lazy"}
+                          fetchPriority={index === 0 ? "high" : "auto"}
+                          className="block w-auto h-auto max-w-full max-h-[52vh] sm:max-h-[76vh] select-none"
                         />
 
                         {discountPercent && (
@@ -183,24 +199,24 @@ export default async function ProductPage({
                         )}
 
                         {images.length > 1 && (
-                          <div className="sm:hidden absolute bottom-3 right-3 z-20 px-2.5 py-1 rounded-full bg-black/50 backdrop-blur-md text-[#FAF7F2] text-[11px] font-mono tracking-wider pointer-events-none">
+                          <div className="sm:hidden absolute bottom-3 right-3 z-20 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md text-[#FAF7F2] text-[11px] font-mono tracking-wider pointer-events-none">
                             {index + 1} / {images.length}
                           </div>
                         )}
 
                         {images.length > 1 && (
-                          <div className="hidden sm:flex absolute inset-x-4 top-1/2 -translate-y-1/2 justify-between pointer-events-none z-30 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <div className="flex absolute inset-x-2.5 sm:inset-x-4 top-1/2 -translate-y-1/2 justify-between pointer-events-none z-30 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                             <label
                               htmlFor={`gallery-slide-${prevIdx}`}
                               aria-label="Предыдущее фото"
-                              className="cursor-pointer pointer-events-auto p-3 bg-white/90 backdrop-blur-sm text-[#2C2416] rounded-full shadow-md hover:bg-white hover:text-[#C17B5C] transition-all"
+                              className="cursor-pointer pointer-events-auto w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center bg-white/85 backdrop-blur-sm text-[#2C2416] rounded-full shadow-md hover:bg-white hover:text-[#C17B5C] transition-all touch-manipulation"
                             >
                               <ChevronLeft className="w-4 h-4" />
                             </label>
                             <label
                               htmlFor={`gallery-slide-${nextIdx}`}
                               aria-label="Следующее фото"
-                              className="cursor-pointer pointer-events-auto p-3 bg-white/90 backdrop-blur-sm text-[#2C2416] rounded-full shadow-md hover:bg-white hover:text-[#C17B5C] transition-all"
+                              className="cursor-pointer pointer-events-auto w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center bg-white/85 backdrop-blur-sm text-[#2C2416] rounded-full shadow-md hover:bg-white hover:text-[#C17B5C] transition-all touch-manipulation"
                             >
                               <ChevronRight className="w-4 h-4" />
                             </label>
@@ -212,18 +228,19 @@ export default async function ProductPage({
                 })}
               </div>
 
-              {/* Миниатюры */}
               {images.length > 1 && (
-                <div className="gallery-thumbs mx-auto w-fit max-w-full flex gap-2 overflow-x-auto py-1 px-0.5 scrollbar-none snap-x">
+                <div className="gallery-thumbs mx-auto w-fit max-w-full flex gap-2.5 overflow-x-auto py-1 px-0.5 scrollbar-none snap-x">
                   {images.map((image, index) => (
                     <label
                       key={index}
                       htmlFor={`gallery-slide-${index}`}
-                      className={`gallery-thumb gallery-thumb-${index} cursor-pointer relative w-14 h-14 sm:w-20 sm:h-20 flex-shrink-0 rounded-xl overflow-hidden snap-start`}
+                      className={`gallery-thumb gallery-thumb-${index} cursor-pointer relative w-16 h-16 sm:w-20 sm:h-20 flex-shrink-0 rounded-xl overflow-hidden snap-start touch-manipulation`}
                     >
                       <img
                         src={image || "/placeholder.svg"}
                         alt={`${product.name} ${index + 1}`}
+                        loading="lazy"
+                        decoding="async"
                         className="gallery-thumb-img w-full h-full object-cover"
                       />
                       <span className="gallery-thumb-border absolute inset-0 border-2 border-[#2C2416] rounded-xl pointer-events-none" />
@@ -266,14 +283,21 @@ export default async function ProductPage({
                   </a>
                 )}
 
-                <div className="flex items-baseline gap-3 mb-2.5">
-                  <span className="text-2xl sm:text-3xl font-medium text-[#2C2416] font-sans">
-                    {product.price.toLocaleString("ru-RU")} Br
-                  </span>
+                <div className="flex items-baseline gap-3 mb-2.5 flex-wrap">
+                  <PriceValue
+                    amount={product.price}
+                    initialCurrency={currency}
+                    initialRates={ratesData}
+                    showBynNote
+                    className="text-2xl sm:text-3xl font-medium text-[#2C2416] font-sans"
+                  />
                   {product.oldPrice && product.oldPrice > product.price && (
-                    <span className="text-sm sm:text-base text-[#8C7E72] line-through font-sans">
-                      {product.oldPrice.toLocaleString("ru-RU")} Br
-                    </span>
+                    <PriceValue
+                      amount={product.oldPrice}
+                      initialCurrency={currency}
+                      initialRates={ratesData}
+                      className="text-sm sm:text-base text-[#8C7E72] line-through font-sans"
+                    />
                   )}
                 </div>
 
@@ -295,32 +319,32 @@ export default async function ProductPage({
 
               <div className="hidden lg:block pt-2">
                 <Link
-                  href="/contact"
-                  className="w-full inline-flex items-center justify-center gap-3 min-h-[48px] px-8 py-3.5 bg-[#2C2416] text-[#FAF7F2] hover:bg-[#C17B5C] transition-colors rounded-full text-sm font-medium tracking-wide shadow-sm"
+                  href={contactHref}
+                  className="w-full inline-flex items-center justify-center gap-3 min-h-[50px] px-8 py-3.5 bg-[#2C2416] text-[#FAF7F2] hover:bg-[#C17B5C] transition-colors rounded-full text-sm font-medium tracking-wide shadow-sm"
                 >
                   <span>Заказать изделие</span>
                   <ArrowRight className="w-4 h-4" />
                 </Link>
                 <p className="text-center text-xs text-[#8C7E72] mt-3">
-                  Бережная доставка по всей Беларуси • Ручная проверка
+                  Бережная доставка по всей Беларуси и в Россию • Ручная проверка
                 </p>
               </div>
 
               {/* Аккордеоны */}
               <div className="border-t border-[#E8DCC8]/60 divide-y divide-[#E8DCC8]/50">
                 {product.features && product.features.length > 0 && (
-                  <details open className="group py-3 sm:py-4">
-                    <summary className="list-none cursor-pointer [&::-webkit-details-marker]:hidden w-full flex items-center justify-between text-left py-1">
+                  <details open className="group py-2.5 sm:py-4">
+                    <summary className="list-none cursor-pointer [&::-webkit-details-marker]:hidden w-full min-h-[44px] flex items-center justify-between text-left py-1 touch-manipulation">
                       <span className="text-xs uppercase tracking-[0.15em] text-[#8C7E72] font-semibold">
                         Особенности изделия
                       </span>
                       <ChevronDown className="w-4 h-4 text-[#8C7E72] transition-transform duration-200 group-open:rotate-180" />
                     </summary>
-                    <ul className="space-y-2 mt-3">
+                    <ul className="space-y-2 mt-2 pb-1">
                       {product.features.map((feature, index) => (
                         <li
                           key={index}
-                          className="flex items-start gap-2.5 text-xs sm:text-sm text-[#2C2416]"
+                          className="flex items-start gap-2.5 text-sm text-[#2C2416]"
                         >
                           <Check className="w-4 h-4 text-[#C17B5C] flex-shrink-0 mt-0.5" />
                           <span>{feature}</span>
@@ -332,18 +356,18 @@ export default async function ProductPage({
 
                 {product.specifications &&
                   Object.values(product.specifications).some(Boolean) && (
-                    <details open className="group py-3 sm:py-4">
-                      <summary className="list-none cursor-pointer [&::-webkit-details-marker]:hidden w-full flex items-center justify-between text-left py-1">
+                    <details open className="group py-2.5 sm:py-4">
+                      <summary className="list-none cursor-pointer [&::-webkit-details-marker]:hidden w-full min-h-[44px] flex items-center justify-between text-left py-1 touch-manipulation">
                         <span className="text-xs uppercase tracking-[0.15em] text-[#8C7E72] font-semibold">
                           Характеристики
                         </span>
                         <ChevronDown className="w-4 h-4 text-[#8C7E72] transition-transform duration-200 group-open:rotate-180" />
                       </summary>
-                      <dl className="divide-y divide-[#E8DCC8]/30 text-xs sm:text-sm mt-2">
+                      <dl className="divide-y divide-[#E8DCC8]/30 text-sm mt-1">
                         {Object.entries(product.specifications).map(
                           ([key, value]) =>
                             value && (
-                              <div key={key} className="py-2 flex justify-between gap-4">
+                              <div key={key} className="py-2.5 flex justify-between gap-4">
                                 <dt className="text-[#8C7E72]">{specLabels[key] || key}</dt>
                                 <dd className="text-[#2C2416] font-medium text-right">{value}</dd>
                               </div>
@@ -361,12 +385,11 @@ export default async function ProductPage({
       {/* Оценки и отзывы */}
       <section
         id="reviews"
-        className="py-12 sm:py-16 px-4 sm:px-8 lg:px-16 border-b border-[#E8DCC8]/60"
+        className="py-10 sm:py-16 px-4 sm:px-8 lg:px-16 border-b border-[#E8DCC8]/60"
       >
         <div className="container mx-auto max-w-7xl">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-start">
-            {/* Форма оценки */}
-            <div className="lg:col-span-5 bg-white/70 border border-[#E8DCC8] rounded-2xl p-6 space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-16 items-start">
+            <div className="lg:col-span-5 bg-white/75 border border-[#E8DCC8] rounded-2xl p-5 sm:p-6 space-y-4">
               <div>
                 <span className="text-[11px] uppercase tracking-[0.2em] text-[#8C7E72] block mb-1 font-mono">
                   Обратная связь
@@ -389,8 +412,8 @@ export default async function ProductPage({
               )}
 
               <form action={submitReviewAction} className="space-y-4">
+                <input type="hidden" name="locale" value={safeLocale} />
                 <input type="hidden" name="productId" value={product.id} />
-                {/* Honeypot */}
                 <input
                   type="text"
                   name="website"
@@ -402,7 +425,7 @@ export default async function ProductPage({
 
                 <div>
                   <span className="block text-xs text-[#8C7E72] mb-1.5">Ваша оценка *</span>
-                  <div className="star-rating inline-flex flex-row-reverse items-center gap-0.5">
+                  <div className="star-rating inline-flex flex-row-reverse items-center gap-1">
                     {[5, 4, 3, 2, 1].map((star) => (
                       <Fragment key={star}>
                         <input
@@ -416,9 +439,9 @@ export default async function ProductPage({
                         <label
                           htmlFor={`review-star-${star}`}
                           title={`${star} из 5`}
-                          className="cursor-pointer p-1 text-[#E8DCC8] transition-colors"
+                          className="cursor-pointer min-w-[40px] min-h-[40px] flex items-center justify-center text-[#E8DCC8] transition-colors touch-manipulation"
                         >
-                          <Star className="w-6 h-6 fill-current" />
+                          <Star className="w-7 h-7 fill-current" />
                         </label>
                       </Fragment>
                     ))}
@@ -429,11 +452,13 @@ export default async function ProductPage({
                   <label className="block text-xs text-[#8C7E72] mb-1">Ваше имя *</label>
                   <input
                     name="authorName"
+                    type="text"
+                    autoComplete="name"
                     required
                     minLength={2}
                     maxLength={80}
                     placeholder="Как к вам обращаться"
-                    className="w-full bg-white border border-[#E8DCC8] rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:border-[#C17B5C]"
+                    className="w-full min-h-[46px] bg-white border border-[#E8DCC8] rounded-xl px-3.5 py-2.5 text-base sm:text-sm focus:outline-none focus:border-[#C17B5C]"
                   />
                 </div>
 
@@ -446,21 +471,36 @@ export default async function ProductPage({
                     rows={3}
                     maxLength={1500}
                     placeholder="Поделитесь впечатлением о светильнике..."
-                    className="w-full bg-white border border-[#E8DCC8] rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:border-[#C17B5C]"
+                    className="w-full bg-white border border-[#E8DCC8] rounded-xl px-3.5 py-2.5 text-base sm:text-sm focus:outline-none focus:border-[#C17B5C]"
                   />
                 </div>
 
+                <label className="flex items-start gap-2.5 text-xs text-[#6B5D4F] leading-relaxed cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="privacyConsent"
+                    required
+                    className="mt-0.5 w-4 h-4 accent-[#2C2416] flex-shrink-0"
+                  />
+                  <span>
+                    Я даю согласие на обработку персональных данных в соответствии с{" "}
+                    <Link href={privacyHref} target="_blank" className="underline text-[#2C2416] hover:text-[#C17B5C]">
+                      Политикой обработки ПД
+                    </Link>{" "}
+                    *
+                  </span>
+                </label>
+
                 <button
                   type="submit"
-                  className="w-full bg-[#2C2416] hover:bg-[#C17B5C] text-[#FAF7F2] rounded-full py-3 text-sm font-medium transition-colors"
+                  className="w-full min-h-[48px] bg-[#2C2416] hover:bg-[#C17B5C] text-[#FAF7F2] rounded-full py-3 text-sm font-medium transition-colors touch-manipulation"
                 >
                   Отправить оценку
                 </button>
               </form>
             </div>
 
-            {/* Список одобренных отзывов */}
-            <div className="lg:col-span-7 space-y-6">
+            <div className="lg:col-span-7 space-y-5">
               <div className="flex items-end justify-between border-b border-[#E8DCC8]/70 pb-4">
                 <div>
                   <span className="text-[11px] uppercase tracking-[0.2em] text-[#8C7E72] block mb-1 font-mono">
@@ -482,11 +522,11 @@ export default async function ProductPage({
                   Станьте первым, кто оценит это изделие.
                 </p>
               ) : (
-                <div className="space-y-4">
+                <div className="space-y-3.5">
                   {reviews.map((rev) => (
                     <article
                       key={rev.id}
-                      className="bg-white/60 border border-[#E8DCC8]/80 rounded-2xl p-5 space-y-2.5"
+                      className="bg-white/65 border border-[#E8DCC8]/80 rounded-2xl p-4 sm:p-5 space-y-2.5"
                     >
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
@@ -524,7 +564,7 @@ export default async function ProductPage({
 
       {/* Похожие товары */}
       {relatedProducts.length > 0 && (
-        <section className="pt-8 sm:pt-16 pb-12 sm:pb-24 px-4 sm:px-8 lg:px-16">
+        <section className="pt-8 sm:pt-16 pb-10 sm:pb-24 px-4 sm:px-8 lg:px-16">
           <div className="container mx-auto max-w-7xl">
             <div className="flex items-end justify-between mb-5 sm:mb-8">
               <div>
@@ -534,24 +574,26 @@ export default async function ProductPage({
                 <h2 className="text-xl sm:text-3xl font-light font-serif">Другие изделия</h2>
               </div>
               <Link
-                href="/catalog"
+                href={catalogBase}
                 className="inline-flex items-center gap-1.5 text-xs uppercase tracking-wider text-[#6B5D4F] hover:text-[#C17B5C] transition-colors py-1"
               >
                 Все <ArrowRight className="w-3.5 h-3.5" />
               </Link>
             </div>
 
-            <div className="flex sm:grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-6 overflow-x-auto sm:overflow-visible pb-6 sm:pb-0 -mx-4 px-4 sm:mx-0 sm:px-0 snap-x snap-mandatory scroll-pl-4 scroll-pr-4 scrollbar-none">
+            <div className="flex sm:grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-6 overflow-x-auto sm:overflow-visible overscroll-x-contain pb-4 sm:pb-0 -mx-4 px-4 sm:mx-0 sm:px-0 snap-x snap-mandatory scroll-pl-4 scroll-pr-4 scrollbar-none">
               {relatedProducts.slice(0, 4).map((item) => (
                 <Link
                   key={item.id}
-                  href={`/catalog/${item.id}`}
+                  href={`${catalogBase}/${item.id}`}
                   className="group block flex-shrink-0 w-[64vw] max-w-[260px] sm:w-auto sm:max-w-none snap-start"
                 >
                   <div className="aspect-[4/5] overflow-hidden rounded-xl sm:rounded-2xl bg-[#E8DCC8]/20 mb-2.5 relative border border-[#E8DCC8]/60">
                     <img
                       src={item.images[0] || "/placeholder.svg"}
                       alt={item.name}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
                     />
                   </div>
@@ -564,9 +606,12 @@ export default async function ProductPage({
                         {item.category}
                       </p>
                     </div>
-                    <span className="text-sm font-medium font-sans text-[#2C2416] whitespace-nowrap">
-                      {item.price.toLocaleString("ru-RU")} Br
-                    </span>
+                    <PriceValue
+                      amount={item.price}
+                      initialCurrency={currency}
+                      initialRates={ratesData}
+                      className="text-sm font-medium font-sans text-[#2C2416] whitespace-nowrap"
+                    />
                   </div>
                 </Link>
               ))}
@@ -578,20 +623,34 @@ export default async function ProductPage({
       )}
 
       {/* Липкая нижняя панель для смартфонов */}
-      <div className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[#FAF7F2]/95 backdrop-blur-md border-t border-[#E8DCC8] px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-lg">
+      <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#FAF7F2]/95 backdrop-blur-md border-t border-[#E8DCC8] px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-lg">
         <div className="flex items-center justify-between gap-4 max-w-md mx-auto">
-          <div>
+          <div className="min-w-0">
             <span className="text-[10px] text-[#8C7E72] uppercase tracking-wider block leading-none mb-1 font-mono">
               Стоимость
             </span>
-            <span className="text-xl font-medium text-[#2C2416] font-sans">
-              {product.price.toLocaleString("ru-RU")} Br
-            </span>
+            <div className="flex items-baseline gap-2">
+              <PriceValue
+                amount={product.price}
+                initialCurrency={currency}
+                initialRates={ratesData}
+                showBynNote
+                className="text-lg sm:text-xl font-medium text-[#2C2416] font-sans"
+              />
+              {product.oldPrice && product.oldPrice > product.price && (
+                <PriceValue
+                  amount={product.oldPrice}
+                  initialCurrency={currency}
+                  initialRates={ratesData}
+                  className="text-xs text-[#8C7E72] line-through font-sans"
+                />
+              )}
+            </div>
           </div>
 
           <Link
-            href="/contact"
-            className="flex-1 max-w-[190px] inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 bg-[#2C2416] active:bg-[#C17B5C] text-[#FAF7F2] rounded-full text-xs uppercase tracking-wider font-medium shadow-md transition-colors"
+            href={contactHref}
+            className="flex-1 max-w-[190px] inline-flex items-center justify-center gap-2 min-h-[48px] px-6 py-2.5 bg-[#2C2416] active:bg-[#C17B5C] active:scale-[0.98] text-[#FAF7F2] rounded-full text-xs uppercase tracking-wider font-medium shadow-md transition-all touch-manipulation"
           >
             <span>Заказать</span>
             <ArrowRight className="w-3.5 h-3.5" />

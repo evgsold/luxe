@@ -4,6 +4,7 @@ import localFont from "next/font/local"
 import { NextIntlClientProvider } from 'next-intl';
 import { getRequestConfig, setRequestLocale } from 'next-intl/server';
 import Footer from "@/components/layout/footer"
+import CookieBanner from "@/components/cookie-banner"
 
 import '@/styles/globals.css';
 
@@ -154,6 +155,7 @@ export default async function RootLayout({
       </head>
       <body className="font-sans bg-[#FAF7F2] text-[#2C2416] antialiased">
         <GoogleAnalytics />
+        <CookieBanner privacyHref={locale ? `/${locale}/privacy` : "/privacy"} />
         <NextIntlClientProvider locale={locale} messages={messages}>
             <SiteHeader locale={locale} />
             <main className="min-h-screen sm:px-0">{children}</main>

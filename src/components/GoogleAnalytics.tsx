@@ -1,53 +1,56 @@
-'use client'
+"use client"
 
-import Script from 'next/script'
-import { usePathname, useSearchParams } from 'next/navigation'
-import { useEffect, Suspense } from 'react'
-import { GA_TRACKING_ID, pageview } from '@/lib/analytics'
+import { useEffect, useState } from "react"
+import Script from "next/script"
+import { COOKIE_CONSENT_EVENT, COOKIE_CONSENT_KEY } from "@/components/cookie-banner"
 
-function GoogleAnalyticsInner() {
-  const pathname = usePathname()
-  const searchParams = useSearchParams()
+export default function GoogleAnalytics({ gaId }: { gaId?: string }) {
+  const measurementId = gaId || process.env.NEXT_PUBLIC_GA_ID
+  const [hasConsent, setHasConsent] = useState(false)
 
   useEffect(() => {
-    if (pathname && GA_TRACKING_ID) {
-      const url = pathname + searchParams.toString()
-      pageview(url)
+    // 1. Проверяем сохранённое согласие в cookies
+    const checkConsent = () => {
+      if (typeof document === "undefined") return false
+      const match = document.cookie
+        .split("; ")
+        .find((row) => row.startsWith(`${COOKIE_CONSENT_KEY}=`))
+      return match ? match.split("=")[1] === "accepted" : false
     }
-  }, [pathname, searchParams])
 
-  if (!GA_TRACKING_ID) {
+    setHasConsent(checkConsent())
+
+    // 2. Слушаем мгновенный выбор в баннере cookie без перезагрузки страницы
+    const handleConsentChange = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail
+      setHasConsent(detail === "accepted")
+    }
+
+    window.addEventListener(COOKIE_CONSENT_EVENT, handleConsentChange)
+    return () => window.removeEventListener(COOKIE_CONSENT_EVENT, handleConsentChange)
+  }, [])
+
+  if (!measurementId || !hasConsent) {
     return null
   }
 
   return (
     <>
       <Script
+        src={`https://www.googletagmanager.com/gtag/js?id=${measurementId}`}
         strategy="afterInteractive"
-        src={`https://www.googletagmanager.com/gtag/js?id=${GA_TRACKING_ID}`}
       />
-      <Script
-        id="google-analytics"
-        strategy="afterInteractive"
-        dangerouslySetInnerHTML={{
-          __html: `
-            window.dataLayer = window.dataLayer || [];
-            function gtag(){dataLayer.push(arguments);}
-            gtag('js', new Date());
-            gtag('config', '${GA_TRACKING_ID}', {
-              page_path: window.location.pathname,
-            });
-          `,
-        }}
-      />
+      <Script id="google-analytics-init" strategy="afterInteractive">
+        {`
+          window.dataLayer = window.dataLayer || [];
+          function gtag(){dataLayer.push(arguments);}
+          gtag('js', new Date());
+          gtag('config', '${measurementId}', {
+            page_path: window.location.pathname,
+            anonymize_ip: true
+          });
+        `}
+      </Script>
     </>
-  )
-}
-
-export default function GoogleAnalytics() {
-  return (
-    <Suspense fallback={null}>
-      <GoogleAnalyticsInner />
-    </Suspense>
   )
 }

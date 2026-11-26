@@ -199,10 +199,6 @@ export default async function HomePage() {
                   <h3 className="text-xl font-medium text-[#2C2416] group-hover:text-[#C17B5C] transition-colors mb-2 font-serif">
                     {cat.name}
                   </h3>
-                  <div className="flex items-center justify-between text-sm text-[#8C7E72] pt-4 border-t border-[#E8DCC8]/40">
-                    <span>{cat.count}</span>
-                    <ArrowRight className="w-4 h-4 -translate-x-1 group-hover:translate-x-0 opacity-0 group-hover:opacity-100 transition-all" />
-                  </div>
                 </Link>
               ))}
             </div>

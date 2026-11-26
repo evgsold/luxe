@@ -1,0 +1,7 @@
+ALTER TABLE public.orders
+  ADD COLUMN IF NOT EXISTS consent_accepted BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS consent_at TIMESTAMPTZ;
+
+ALTER TABLE public.product_reviews
+  ADD COLUMN IF NOT EXISTS consent_accepted BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS consent_at TIMESTAMPTZ;

@@ -48,7 +48,7 @@ export default function SiteHeader({ locale }: Props) {
 
   const nav = [
     { href: `/${locale}/catalog`, label: "Каталог" },
-    { href: `/${locale}/contact`, label: "Контакты" },
+    { href: `/${locale}/contact`, label: "Заказать" },
     // { href: `/${locale}/chat`, label: t('header.nav.chat') },
   ];
 

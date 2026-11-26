@@ -1,5 +1,5 @@
+import { randomBytes, randomUUID } from 'node:crypto'
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js'
-import { randomUUID } from 'node:crypto'
 import { cookies, headers } from 'next/headers'
 import type { Product } from '@/types/data'
 
@@ -42,21 +42,79 @@ export interface ProductReviewRow {
   products?: { name: string } | Array<{ name: string }> | null
 }
 
-export interface ProductSpecifications {
-  brand?: string
-  collection?: string
-  style?: string
-  room?: string
-  warranty?: string
-  country?: string
+export type OrderStatus = 'new' | 'in_progress' | 'ready' | 'completed' | 'cancelled'
+export type DeliveryMethod = 'pickup' | 'courier_minsk' | 'post_belarus' | 'cdek_russia'
+
+export interface Order {
+  id: number
+  trackingCode: string
+  trackingNumber: string
+  productId: number | null
+  productName: string
+  quantity: number
+  unitPrice: number | null
+  totalPrice: number | null
+  customerName: string
+  customerPhone: string
+  customerEmail: string
+  customerTelegram: string
+  deliveryMethod: DeliveryMethod
+  deliverySubtype: string
+  deliveryCost: number | null
+  deliveryCurrency: string
+  deliveryAddress: string
+  colorPreference: string
+  comment: string
+  referenceImages: string[]
+  status: OrderStatus
+  adminNote: string
+  createdAt: string
+}
+
+export interface OrderRow {
+  id: number
+  tracking_code: string | null
+  tracking_number: string | null
+  product_id: number | null
+  product_name: string
+  quantity: number
+  unit_price: number | string | null
+  total_price: number | string | null
+  customer_name: string
+  customer_phone: string
+  customer_email: string
+  customer_telegram: string
+  delivery_method: DeliveryMethod
+  delivery_subtype: string | null
+  delivery_cost: number | string | null
+  delivery_currency: string | null
+  delivery_address: string
+  color_preference: string
+  comment: string
+  reference_images: string[] | null
+  status: OrderStatus
+  admin_note: string
+  created_at: string
+}
+
+export interface AuditLogEntry {
+  id: number
+  action: string
+  actor: string
+  ip: string
+  details: Record<string, unknown>
+  createdAt: string
 }
 
 export const STORAGE_BUCKET = 'products'
+export const PRIVATE_ORDERS_BUCKET = 'order-references'
+export const PRIVATE_REF_PREFIX = `private://${PRIVATE_ORDERS_BUCKET}/`
+
 export const ACCESS_COOKIE = 'sb-access-token'
 export const REFRESH_COOKIE = 'sb-refresh-token'
 
 const SPEC_KEYS = ['brand', 'collection', 'style', 'room', 'warranty', 'country'] as const
-const MAX_FILE_SIZE = 5 * 1024 * 1024 // 5 МБ
+const MAX_FILE_SIZE = 5 * 1024 * 1024
 const MAX_FILES = 10
 
 interface RateLimitEntry {
@@ -64,16 +122,20 @@ interface RateLimitEntry {
   resetAt: number
 }
 
-// --- Rate Limiter: логин ---
 const LOGIN_WINDOW_MS = 15 * 60 * 1000
 const MAX_ATTEMPTS_PER_PAIR = 5
 const MAX_ATTEMPTS_PER_IP = 10
 const loginAttempts = new Map<string, RateLimitEntry>()
 
-// --- Rate Limiter: отзывы ---
 const REVIEW_PAIR_WINDOW_MS = 5 * 60 * 1000
 const REVIEW_IP_WINDOW_MS = 15 * 60 * 1000
 const reviewAttempts = new Map<string, RateLimitEntry>()
+
+const orderAttempts = new Map<string, RateLimitEntry>()
+const ORDER_WINDOW_MS = 15 * 60 * 1000
+
+const trackAttempts = new Map<string, RateLimitEntry>()
+const TRACK_WINDOW_MS = 15 * 60 * 1000
 
 function pruneMap(map: Map<string, RateLimitEntry>, maxSize: number, now: number) {
   if (map.size <= maxSize) return
@@ -82,11 +144,69 @@ function pruneMap(map: Map<string, RateLimitEntry>, maxSize: number, now: number
   }
 }
 
+export function sanitizeText(raw: unknown, maxLen: number): string {
+  const str = String(raw ?? '')
+  let clean = ''
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i)
+    if ((code >= 32 && code !== 127) || code === 9 || code === 10 || code === 13) {
+      clean += str[i]
+    }
+  }
+  return clean.trim().slice(0, maxLen)
+}
+
+/**
+ * Вычисляет точный diff между предыдущим состоянием и новыми значениями.
+ * Сохраняет только те поля, которые действительно изменились.
+ */
+export function computeFieldDiff<T extends Record<string, unknown>>(
+  before: T,
+  after: Partial<T>,
+  keysToTrack?: (keyof T)[]
+): Record<string, { from: unknown; to: unknown }> {
+  const diff: Record<string, { from: unknown; to: unknown }> = {}
+  const keys = keysToTrack ?? (Object.keys(after) as (keyof T)[])
+
+  for (const key of keys) {
+    if (key in after && after[key] !== undefined) {
+      const oldVal = before[key]
+      const newVal = after[key]
+      const oldStr = JSON.stringify(oldVal)
+      const newStr = JSON.stringify(newVal)
+      if (oldStr !== newStr) {
+        diff[String(key)] = { from: oldVal ?? null, to: newVal ?? null }
+      }
+    }
+  }
+  return diff
+}
+
 export async function getClientIp(): Promise<string> {
   const hdrs = await headers()
   const forwarded = hdrs.get('x-forwarded-for')
-  if (forwarded) return forwarded.split(',')[0].trim()
-  return hdrs.get('x-real-ip')?.trim() || 'unknown'
+  if (forwarded) return forwarded.split(',')[0].trim().slice(0, 64)
+  return hdrs.get('x-real-ip')?.trim().slice(0, 64) || 'unknown'
+}
+
+export async function logAuditEvent(
+  action: string,
+  actor = 'anonymous',
+  details: Record<string, unknown> = {}
+): Promise<void> {
+  try {
+    const ip = await getClientIp()
+    await getSupabaseAdmin()
+      .from('audit_logs')
+      .insert({
+        action: sanitizeText(action, 100),
+        actor: sanitizeText(actor, 120),
+        ip,
+        details,
+      })
+  } catch {
+    // Не роняем запрос из-за сбоя журнала
+  }
 }
 
 export async function checkLoginRateLimit(
@@ -163,7 +283,62 @@ export async function recordReviewSubmission(productId: number): Promise<void> {
   }
 }
 
-// --- Клиенты Supabase ---
+export async function checkOrderRateLimit(): Promise<string | null> {
+  const now = Date.now()
+  pruneMap(orderAttempts, 500, now)
+  const ip = await getClientIp()
+  const cur = orderAttempts.get(`ord:${ip}`)
+  if (cur && cur.resetAt > now && cur.count >= 3) {
+    return 'Слишком много заказов за короткое время. Свяжитесь с нами в Telegram или попробуйте позже.'
+  }
+  return null
+}
+
+export async function recordOrderSubmission(): Promise<void> {
+  const now = Date.now()
+  const ip = await getClientIp()
+  const key = `ord:${ip}`
+  const cur = orderAttempts.get(key)
+  if (!cur || cur.resetAt <= now) {
+    orderAttempts.set(key, { count: 1, resetAt: now + ORDER_WINDOW_MS })
+  } else {
+    cur.count += 1
+  }
+}
+
+const TRACK_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'
+
+export function generateTrackingCode(): string {
+  const bytes = randomBytes(8)
+  let code = ''
+  for (let i = 0; i < 8; i++) {
+    code += TRACK_ALPHABET[bytes[i] % TRACK_ALPHABET.length]
+  }
+  return `3DF-${code}`
+}
+
+export async function checkTrackRateLimit(): Promise<string | null> {
+  const now = Date.now()
+  pruneMap(trackAttempts, 1000, now)
+  const ip = await getClientIp()
+  const cur = trackAttempts.get(`trk:${ip}`)
+  if (cur && cur.resetAt > now && cur.count >= 15) {
+    return 'Слишком много запросов проверки заказа. Попробуйте через несколько минут.'
+  }
+  return null
+}
+
+export async function recordTrackAttempt(): Promise<void> {
+  const now = Date.now()
+  const ip = await getClientIp()
+  const key = `trk:${ip}`
+  const cur = trackAttempts.get(key)
+  if (!cur || cur.resetAt <= now) {
+    trackAttempts.set(key, { count: 1, resetAt: now + TRACK_WINDOW_MS })
+  } else {
+    cur.count += 1
+  }
+}
 
 function getEnv(name: string, fallback?: string): string {
   const raw = process.env[name] ?? (fallback ? process.env[fallback] : undefined)
@@ -222,23 +397,85 @@ export function toProductReview(row: ProductReviewRow): ProductReview {
   }
 }
 
-// --- CSRF (Origin) + Auth + RBAC ---
+export function toOrder(row: OrderRow): Order {
+  return {
+    id: Number(row.id),
+    trackingCode: row.tracking_code ?? '',
+    trackingNumber: row.tracking_number ?? '',
+    productId: row.product_id !== null ? Number(row.product_id) : null,
+    productName: row.product_name,
+    quantity: Number(row.quantity),
+    unitPrice: row.unit_price !== null ? Number(row.unit_price) : null,
+    totalPrice: row.total_price !== null ? Number(row.total_price) : null,
+    customerName: row.customer_name,
+    customerPhone: row.customer_phone,
+    customerEmail: row.customer_email ?? '',
+    customerTelegram: row.customer_telegram ?? '',
+    deliveryMethod: row.delivery_method,
+    deliverySubtype: row.delivery_subtype ?? '',
+    deliveryCost:
+      row.delivery_cost !== null && row.delivery_cost !== undefined
+        ? Number(row.delivery_cost)
+        : null,
+    deliveryCurrency: row.delivery_currency ?? 'BYN',
+    deliveryAddress: row.delivery_address ?? '',
+    colorPreference: row.color_preference ?? '',
+    comment: row.comment ?? '',
+    referenceImages: Array.isArray(row.reference_images) ? row.reference_images : [],
+    status: row.status,
+    adminNote: row.admin_note ?? '',
+    createdAt: row.created_at,
+  }
+}
 
 export async function verifySameOrigin(): Promise<void> {
   const hdrs = await headers()
   const origin = hdrs.get('origin')
-  const host = hdrs.get('x-forwarded-host') ?? hdrs.get('host')
-  if (!origin || !host) return
+  const referer = hdrs.get('referer')
+  const trustedHost =
+    process.env.VERCEL === '1'
+      ? (hdrs.get('x-forwarded-host') ?? hdrs.get('host'))
+      : hdrs.get('host')
 
-  let originHost = ''
+  const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+  if (process.env.NEXT_PUBLIC_SITE_URL) {
+    try {
+      allowedOrigins.push(new URL(process.env.NEXT_PUBLIC_SITE_URL).origin)
+    } catch {
+      void 0
+    }
+  }
+
+  const sourceUrl = origin || referer
+  if (!sourceUrl) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('Forbidden: missing origin header')
+    }
+    return
+  }
+
+  let sourceOrigin = ''
+  let sourceHost = ''
   try {
-    originHost = new URL(origin).host
+    const parsed = new URL(sourceUrl)
+    sourceOrigin = parsed.origin
+    sourceHost = parsed.host
   } catch {
     throw new Error('Forbidden: invalid origin')
   }
-  if (originHost !== host) {
-    throw new Error('Forbidden: cross-origin request rejected')
+
+  if (allowedOrigins.length > 0 && allowedOrigins.includes(sourceOrigin)) {
+    return
   }
+  if (trustedHost && sourceHost === trustedHost) {
+    return
+  }
+
+  throw new Error('Forbidden: cross-origin request rejected')
 }
 
 export async function getAdminUser(allowCookieRefresh = false): Promise<User | null> {
@@ -275,8 +512,8 @@ export async function getAdminUser(allowCookieRefresh = false): Promise<User | n
             maxAge: 60 * 60 * 24 * 30,
           })
         } catch {
-          // Запись куки внутри Server Component недоступна
-        }
+      void 0
+    }
       }
       return data.user
     }
@@ -293,8 +530,6 @@ export async function requireAdmin(): Promise<User> {
   }
   return user
 }
-
-// --- Работа со Storage ---
 
 function detectImageType(bytes: Uint8Array): { ext: string; contentType: string } | null {
   if (bytes.length < 12) return null
@@ -322,69 +557,108 @@ function detectImageType(bytes: Uint8Array): { ext: string; contentType: string 
   return null
 }
 
-export async function uploadImages(files: File[]): Promise<string[]> {
+export async function uploadImages(
+  files: File[],
+  folder = 'catalog',
+  bucket: string = STORAGE_BUCKET
+): Promise<string[]> {
   const validFiles = files.filter((f) => f && f.size > 0)
   if (validFiles.length === 0) return []
   if (validFiles.length > MAX_FILES) {
     throw new Error(`Максимум ${MAX_FILES} изображений за один запрос`)
   }
 
+  const safeFolder = folder.replace(/[^a-zA-Z0-9_-]/g, '') || 'catalog'
   const supabase = getSupabaseAdmin()
   const uploadedPaths: string[] = []
-  const publicUrls: string[] = []
+  const storedRefs: string[] = []
 
   try {
     for (const file of validFiles) {
       if (file.size > MAX_FILE_SIZE) {
         throw new Error(`Файл "${file.name}" превышает лимит 5 МБ`)
       }
+
       const buffer = Buffer.from(await file.arrayBuffer())
+      if (buffer.byteLength <= 0 || buffer.byteLength > MAX_FILE_SIZE) {
+        throw new Error(`Файл "${file.name}" превышает реальный лимит 5 МБ`)
+      }
+
       const detected = detectImageType(new Uint8Array(buffer))
       if (!detected) {
         throw new Error(`Файл "${file.name}" не является корректным JPEG, PNG, WebP, AVIF или GIF`)
       }
 
-      const filePath = `catalog/${Date.now()}-${randomUUID()}.${detected.ext}`
-      const { error } = await supabase.storage.from(STORAGE_BUCKET).upload(filePath, buffer, {
+      const filePath = `${safeFolder}/${Date.now()}-${randomUUID()}.${detected.ext}`
+      const { error } = await supabase.storage.from(bucket).upload(filePath, buffer, {
         contentType: detected.contentType,
-        cacheControl: '31536000',
+        cacheControl: bucket === PRIVATE_ORDERS_BUCKET ? '3600' : '31536000',
         upsert: false,
       })
       if (error) throw new Error(error.message)
 
       uploadedPaths.push(filePath)
-      const { data } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(filePath)
-      publicUrls.push(data.publicUrl)
+      if (bucket === PRIVATE_ORDERS_BUCKET) {
+        storedRefs.push(`${PRIVATE_REF_PREFIX}${filePath}`)
+      } else {
+        const { data } = supabase.storage.from(bucket).getPublicUrl(filePath)
+        storedRefs.push(data.publicUrl)
+      }
     }
-    return publicUrls
+    return storedRefs
   } catch (err) {
     if (uploadedPaths.length > 0) {
-      await supabase.storage.from(STORAGE_BUCKET).remove(uploadedPaths).catch(() => undefined)
+      await supabase.storage.from(bucket).remove(uploadedPaths).catch(() => undefined)
     }
     throw err
   }
 }
 
+export async function signPrivateOrderImages(refs: string[]): Promise<string[]> {
+  if (!refs.length) return []
+  const supabase = getSupabaseAdmin()
+
+  return Promise.all(
+    refs.map(async (ref) => {
+      if (!ref.startsWith(PRIVATE_REF_PREFIX)) return ref
+      const rawPath = ref.slice(PRIVATE_REF_PREFIX.length)
+      if (!rawPath || rawPath.includes('..') || rawPath.startsWith('/')) return ''
+      const { data, error } = await supabase.storage
+        .from(PRIVATE_ORDERS_BUCKET)
+        .createSignedUrl(rawPath, 900)
+      return !error && data?.signedUrl ? data.signedUrl : ''
+    })
+  ).then((urls) => urls.filter(Boolean))
+}
+
 export async function deleteImagesByUrls(urls: string[]): Promise<void> {
   if (!urls.length) return
   const supabaseUrl = getEnv('NEXT_PUBLIC_SUPABASE_URL').replace(/\/+$/, '')
-  const expectedPrefix = `${supabaseUrl}/storage/v1/object/public/${STORAGE_BUCKET}/`
+  const publicPrefix = `${supabaseUrl}/storage/v1/object/public/${STORAGE_BUCKET}/`
 
-  const paths = urls
-    .map((url) => {
-      if (!url.startsWith(expectedPrefix)) return null
-      const rawPath = decodeURIComponent(url.slice(expectedPrefix.length).split('?')[0])
-      if (!rawPath || rawPath.includes('..') || rawPath.startsWith('/')) return null
-      return rawPath
-    })
-    .filter((p): p is string => Boolean(p))
+  const publicPaths: string[] = []
+  const privatePaths: string[] = []
 
-  if (paths.length > 0) {
-    await getSupabaseAdmin().storage.from(STORAGE_BUCKET).remove(paths)
+  for (const url of urls) {
+    if (url.startsWith(PRIVATE_REF_PREFIX)) {
+      const p = url.slice(PRIVATE_REF_PREFIX.length)
+      if (p && !p.includes('..') && !p.startsWith('/')) privatePaths.push(p)
+      continue
+    }
+    if (url.startsWith(publicPrefix)) {
+      const p = decodeURIComponent(url.slice(publicPrefix.length).split('?')[0])
+      if (p && !p.includes('..') && !p.startsWith('/')) publicPaths.push(p)
+    }
+  }
+
+  const supabase = getSupabaseAdmin()
+  if (publicPaths.length > 0) {
+    await supabase.storage.from(STORAGE_BUCKET).remove(publicPaths)
+  }
+  if (privatePaths.length > 0) {
+    await supabase.storage.from(PRIVATE_ORDERS_BUCKET).remove(privatePaths)
   }
 }
-
-// --- Парсеры FormData ---
 
 export function extractFeatures(formData: FormData): string[] | undefined {
   if (!formData.has('features')) return undefined
@@ -392,7 +666,7 @@ export function extractFeatures(formData: FormData): string[] | undefined {
   const result: string[] = []
   for (const item of rawList) {
     for (const line of item.split(/\r?\n/)) {
-      const trimmed = line.trim().slice(0, 300)
+      const trimmed = sanitizeText(line, 300)
       if (trimmed) result.push(trimmed)
       if (result.length >= 50) return result
     }
@@ -409,7 +683,7 @@ export function extractSpecifications(
   for (const key of SPEC_KEYS) {
     const fieldName = `specifications.${key}`
     if (formData.has(fieldName)) {
-      const val = String(formData.get(fieldName) ?? '').trim().slice(0, 200)
+      const val = sanitizeText(formData.get(fieldName), 200)
       if (val) {
         next[key] = val
       } else {
