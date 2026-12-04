@@ -36,6 +36,8 @@ export interface CdekCalcResponse {
   error?: string
 }
 
+const APISHIP_BASE_URL = 'https://api.apiship.ru/v1'
+
 const FALLBACK_RU_CITIES: CdekCity[] = [
   { code: 0, city: 'Москва', region: 'Москва' },
   { code: 0, city: 'Санкт-Петербург', region: 'Санкт-Петербург' },
@@ -52,89 +54,49 @@ const FALLBACK_RU_CITIES: CdekCity[] = [
   { code: 0, city: 'Калининград', region: 'Калининградская область' },
 ]
 
-interface TokenCache {
-  token: string
-  expiresAt: number
+let cachedApiShipToken: string | null = null
+
+function hasApiShipCredentials(): boolean {
+  return Boolean(
+    process.env.APISHIP_TOKEN?.trim() ||
+      (process.env.APISHIP_LOGIN?.trim() && process.env.APISHIP_PASSWORD?.trim())
+  )
 }
 
-let cachedToken: TokenCache | null = null
-let cachedMinskCode: number | null = null
+async function getApiShipToken(): Promise<string> {
+  const staticToken = process.env.APISHIP_TOKEN?.trim()
+  if (staticToken) return staticToken
+  if (cachedApiShipToken) return cachedApiShipToken
 
-function getCdekBaseUrl(): string {
-  return process.env.CDEK_SANDBOX === 'true'
-    ? 'https://api.edu.cdek.ru/v2'
-    : 'https://api.cdek.ru/v2'
-}
-
-function hasCdekCredentials(): boolean {
-  return Boolean(process.env.CDEK_CLIENT_ID?.trim() && process.env.CDEK_CLIENT_SECRET?.trim())
-}
-
-async function getCdekToken(): Promise<string> {
-  const now = Date.now()
-  if (cachedToken && cachedToken.expiresAt > now + 60_000) {
-    return cachedToken.token
+  const login = process.env.APISHIP_LOGIN?.trim()
+  const password = process.env.APISHIP_PASSWORD?.trim()
+  if (!login || !password) {
+    throw new Error('ApiShip credentials are not configured')
   }
 
-  const clientId = process.env.CDEK_CLIENT_ID?.trim()
-  const clientSecret = process.env.CDEK_CLIENT_SECRET?.trim()
-  if (!clientId || !clientSecret) {
-    throw new Error('CDEK credentials are not configured')
-  }
-
-  const body = new URLSearchParams({
-    grant_type: 'client_credentials',
-    client_id: clientId,
-    client_secret: clientSecret,
-  })
-
-  const res = await fetch(`${getCdekBaseUrl()}/oauth/token`, {
+  const res = await fetch(`${APISHIP_BASE_URL}/users/login`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: body.toString(),
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ login, password }),
     cache: 'no-store',
     signal: AbortSignal.timeout(8000),
   })
 
   if (!res.ok) {
-    throw new Error(`CDEK auth failed: ${res.status}`)
+    throw new Error(`ApiShip login failed: ${res.status}`)
   }
 
-  const json = (await res.json()) as { access_token?: string; expires_in?: number }
-  if (!json.access_token) {
-    throw new Error('CDEK token missing in response')
+  const json = (await res.json()) as { token?: string }
+  if (!json.token) {
+    throw new Error('ApiShip token missing in response')
   }
 
-  cachedToken = {
-    token: json.access_token,
-    expiresAt: now + (json.expires_in ?? 3600) * 1000,
-  }
-  return cachedToken.token
+  cachedApiShipToken = json.token
+  return cachedApiShipToken
 }
 
-async function getMinskCityCode(token: string): Promise<number> {
-  if (cachedMinskCode) return cachedMinskCode
-
-  const res = await fetch(
-    `${getCdekBaseUrl()}/location/cities?country_codes=BY&city=${encodeURIComponent('Минск')}&size=1&lang=rus`,
-    {
-      headers: { Authorization: `Bearer ${token}` },
-      cache: 'no-store',
-      signal: AbortSignal.timeout(8000),
-    }
-  )
-
-  if (!res.ok) throw new Error('Не удалось определить код Минска в СДЭК')
-  const cities = (await res.json()) as Array<{ code?: number }>
-  const code = cities[0]?.code
-  if (!code) throw new Error('Код Минска не найден в СДЭК')
-
-  cachedMinskCode = code
-  return code
-}
-
-async function resolveProductPackages(productId: number | null, quantity: number) {
-  const pkg = { weight: 1200, length: 25, width: 25, height: 32 }
+async function resolveProductPlaces(productId: number | null, quantity: number) {
+  const place = { weight: 1200, length: 25, width: 25, height: 32 }
 
   if (productId) {
     const { data } = await getSupabasePublic()
@@ -149,53 +111,77 @@ async function resolveProductPackages(productId: number | null, quantity: number
 
     if (heightMatch) {
       const h = Math.min(145, Math.max(12, Number(heightMatch[1]) + 4))
-      pkg.height = h
-      if (h > 80) pkg.weight = 3500
+      place.height = h
+      if (h > 80) place.weight = 3500
     }
     if (widthMatch) {
       const w1 = Math.min(80, Math.max(12, Number(widthMatch[1]) + 4))
       const w2 = widthMatch[2] ? Math.min(80, Math.max(12, Number(widthMatch[2]) + 4)) : w1
-      pkg.length = w1
-      pkg.width = w2
+      place.length = w1
+      place.width = w2
     }
   }
 
   const safeQty = Math.max(1, Math.min(20, quantity))
-  return Array.from({ length: safeQty }, () => ({ ...pkg }))
+  return Array.from({ length: safeQty }, () => ({ ...place }))
 }
 
 export async function searchCdekCities(query: string): Promise<CdekCity[]> {
   const q = query.trim()
-  if (!hasCdekCredentials()) {
-    if (!q) return FALLBACK_RU_CITIES.slice(0, 8)
-    const low = q.toLowerCase()
-    return FALLBACK_RU_CITIES.filter((c) => c.city.toLowerCase().includes(low)).slice(0, 8)
+  const low = q.toLowerCase()
+  const localMatches = q
+    ? FALLBACK_RU_CITIES.filter((c) => c.city.toLowerCase().includes(low))
+    : FALLBACK_RU_CITIES.slice(0, 8)
+
+  if (!hasApiShipCredentials() || q.length < 2) {
+    return localMatches.slice(0, 8)
   }
 
   try {
-    const token = await getCdekToken()
-    const searchName = q || 'Москва'
-    const res = await fetch(
-      `${getCdekBaseUrl()}/location/cities?country_codes=RU&city=${encodeURIComponent(searchName)}&size=10&lang=rus`,
-      {
-        headers: { Authorization: `Bearer ${token}` },
-        cache: 'no-store',
-        signal: AbortSignal.timeout(8000),
-      }
-    )
+    const token = await getApiShipToken()
+    const filter = encodeURIComponent(`countryCode=RU;name~${q}`)
+    const res = await fetch(`${APISHIP_BASE_URL}/lists/cities?limit=10&offset=0&filter=${filter}`, {
+      headers: { Authorization: token, Accept: 'application/json' },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(6000),
+    })
 
-    if (!res.ok) return FALLBACK_RU_CITIES.slice(0, 8)
-    const raw = (await res.json()) as Array<{ code?: number; city?: string; region?: string }>
-    return raw
-      .filter((c): c is { code: number; city: string; region?: string } => Boolean(c.code && c.city))
-      .map((c) => ({
-        code: c.code,
-        city: c.city,
-        region: c.region ?? '',
+    if (!res.ok) return localMatches.slice(0, 8)
+
+    const json = (await res.json()) as {
+      rows?: Array<{ id?: number; name?: string; region?: string }>
+    }
+    const rows = Array.isArray(json.rows) ? json.rows : []
+    if (rows.length === 0) return localMatches.slice(0, 8)
+
+    return rows
+      .filter((r) => r.name)
+      .map((r) => ({
+        code: Number(r.id ?? 0),
+        city: String(r.name),
+        region: String(r.region ?? ''),
       }))
   } catch {
-    return FALLBACK_RU_CITIES.slice(0, 8)
+    return localMatches.slice(0, 8)
   }
+}
+
+interface ApiShipTariffRaw {
+  tariffId?: number
+  tariffName?: string
+  deliveryCost?: number
+  currency?: string
+  daysMin?: number
+  daysMax?: number
+  workDaysMin?: number
+  workDaysMax?: number
+  calendarDaysMin?: number
+  calendarDaysMax?: number
+}
+
+interface ApiShipProviderGroup {
+  providerKey?: string
+  tariffs?: ApiShipTariffRaw[]
 }
 
 export async function calculateCdekShipping(input: {
@@ -220,7 +206,8 @@ export async function calculateCdekShipping(input: {
 
   const safeQty = Math.max(1, Math.min(100, Number(input.quantity) || 1))
 
-  if (!hasCdekCredentials()) {
+  // Если токен/логин ApiShip ещё не заданы в .env.local — даём предварительный ориентир
+  if (!hasApiShipCredentials()) {
     const baseRub = input.subtype === 'door' ? 1150 : 750
     const estSum = baseRub + Math.max(0, safeQty - 1) * 350
     return {
@@ -233,7 +220,7 @@ export async function calculateCdekShipping(input: {
           tariffCode: input.subtype === 'door' ? 137 : 136,
           tariffName:
             input.subtype === 'door' ? 'СДЭК Посылка (до двери)' : 'СДЭК Посылка (до ПВЗ)',
-          deliveryMode: input.subtype === 'door' ? 3 : 4,
+          deliveryMode: input.subtype === 'door' ? 1 : 2,
           deliverySum: estSum,
           currency: 'RUB',
           periodMin: 3,
@@ -241,136 +228,124 @@ export async function calculateCdekShipping(input: {
         },
       ],
       pvzList: [],
-      note: 'Предварительный расчёт. Для точного тарифа СДЭК и списка ПВЗ добавьте CDEK_CLIENT_ID и CDEK_CLIENT_SECRET в .env.local.',
+      note: 'Предварительный расчёт. Для живого расчёта через ApiShip добавьте APISHIP_TOKEN (или APISHIP_LOGIN и APISHIP_PASSWORD) в .env.local.',
     }
   }
 
   try {
-    const token = await getCdekToken()
-    const fromCode = await getMinskCityCode(token)
+    const token = await getApiShipToken()
+    const places = await resolveProductPlaces(input.productId, safeQty)
 
-    let toCode = input.cityCode && input.cityCode > 0 ? input.cityCode : 0
-    let resolvedName = cityName
-
-    if (!toCode) {
-      const matches = await searchCdekCities(cityName)
-      const exact = matches.find((m) => m.city.toLowerCase() === cityName.toLowerCase()) ?? matches[0]
-      if (!exact?.code) {
-        return {
-          ok: false,
-          isEstimate: false,
-          resolvedCityCode: null,
-          resolvedCityName: cityName,
-          tariffs: [],
-          pvzList: [],
-          error: `Город "${cityName}" не найден в базе СДЭК`,
-        }
-      }
-      toCode = exact.code
-      resolvedName = exact.city
-    }
-
-    const packages = await resolveProductPackages(input.productId, safeQty)
-
-    const calcPromise = fetch(`${getCdekBaseUrl()}/calculator/tarifflist`, {
+    const calcPromise = fetch(`${APISHIP_BASE_URL}/calculator`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: token,
         'Content-Type': 'application/json',
+        Accept: 'application/json',
       },
       body: JSON.stringify({
-        type: 1,
-        from_location: { code: fromCode },
-        to_location: { code: toCode },
-        packages,
+        from: { countryCode: 'BY', city: 'Минск' },
+        to: { countryCode: 'RU', city: cityName },
+        places,
+        providerKeys: ['cdek'],
+        pickupTypes: [1, 2],
+        deliveryTypes: [input.subtype === 'pvz' ? 2 : 1],
       }),
       cache: 'no-store',
       signal: AbortSignal.timeout(10000),
     })
 
+    const pvzFilter = encodeURIComponent(`providerKey=cdek;city=${cityName};availableOperation=[2,3]`)
     const pvzPromise =
       input.subtype === 'pvz'
-        ? fetch(
-            `${getCdekBaseUrl()}/deliverypoints?city_code=${toCode}&type=PVZ&is_handout=true&lang=rus`,
-            {
-              headers: { Authorization: `Bearer ${token}` },
-              cache: 'no-store',
-              signal: AbortSignal.timeout(10000),
-            }
-          )
+        ? fetch(`${APISHIP_BASE_URL}/lists/points?limit=40&offset=0&filter=${pvzFilter}`, {
+            headers: { Authorization: token, Accept: 'application/json' },
+            cache: 'no-store',
+            signal: AbortSignal.timeout(10000),
+          })
         : Promise.resolve(null)
 
     const [calcRes, pvzRes] = await Promise.all([calcPromise, pvzPromise])
+
+    if (calcRes.status === 401) {
+      cachedApiShipToken = null
+    }
 
     if (!calcRes.ok) {
       return {
         ok: false,
         isEstimate: false,
-        resolvedCityCode: toCode,
-        resolvedCityName: resolvedName,
+        resolvedCityCode: null,
+        resolvedCityName: cityName,
         tariffs: [],
         pvzList: [],
-        error: 'Не удалось рассчитать тарифы СДЭК для выбранного города',
+        error: 'Не удалось рассчитать тарифы СДЭК через ApiShip для выбранного города',
       }
     }
 
     const calcJson = (await calcRes.json()) as {
-      tariff_codes?: Array<{
-        tariff_code: number
-        tariff_name: string
-        delivery_mode: number
-        delivery_sum: number
-        currency?: string
-        period_min: number
-        period_max: number
-      }>
+      deliveryToPoint?: ApiShipProviderGroup[]
+      deliveryToDoor?: ApiShipProviderGroup[]
     }
 
-    const allowedModes = input.subtype === 'pvz' ? [2, 4] : [1, 3]
-    const defaultCurrency =
-      process.env.CDEK_CURRENCY || (process.env.CDEK_SANDBOX === 'true' ? 'RUB' : 'BYN')
+    const groups =
+      (input.subtype === 'pvz' ? calcJson.deliveryToPoint : calcJson.deliveryToDoor) ?? []
 
-    const tariffs = (calcJson.tariff_codes ?? [])
-      .filter((t) => allowedModes.includes(t.delivery_mode) && t.delivery_sum > 0)
-      .sort((a, b) => a.delivery_sum - b.delivery_sum)
+    const rawTariffs: ApiShipTariffRaw[] = []
+    for (const group of groups) {
+      if (Array.isArray(group.tariffs)) {
+        rawTariffs.push(...group.tariffs)
+      } else if (typeof (group as unknown as ApiShipTariffRaw).deliveryCost === 'number') {
+        rawTariffs.push(group as unknown as ApiShipTariffRaw)
+      }
+    }
+
+    const tariffs = rawTariffs
+      .filter((t) => typeof t.deliveryCost === 'number' && t.deliveryCost > 0)
+      .sort((a, b) => (a.deliveryCost ?? 0) - (b.deliveryCost ?? 0))
       .slice(0, 5)
       .map((t) => ({
-        tariffCode: t.tariff_code,
-        tariffName: t.tariff_name,
-        deliveryMode: t.delivery_mode,
-        deliverySum: Math.round(t.delivery_sum * 100) / 100,
-        currency: t.currency || defaultCurrency,
-        periodMin: t.period_min,
-        periodMax: t.period_max,
+        tariffCode: Number(t.tariffId ?? 0),
+        tariffName: t.tariffName || 'СДЭК',
+        deliveryMode: input.subtype === 'pvz' ? 2 : 1,
+        deliverySum: Math.round(Number(t.deliveryCost) * 100) / 100,
+        currency: t.currency || 'RUB',
+        periodMin: Number(t.workDaysMin ?? t.daysMin ?? t.calendarDaysMin ?? 3),
+        periodMax: Number(t.workDaysMax ?? t.daysMax ?? t.calendarDaysMax ?? 6),
       }))
 
     let pvzList: CdekPvz[] = []
     if (pvzRes && pvzRes.ok) {
-      const rawPvz = (await pvzRes.json()) as Array<{
-        code?: string
-        name?: string
-        work_time?: string
-        location?: { address?: string }
-      }>
-      pvzList = rawPvz
-        .filter((p) => p.code && p.location?.address)
+      const rawJson = (await pvzRes.json()) as {
+        rows?: Array<{
+          id?: number
+          code?: string
+          name?: string
+          address?: string
+          timetable?: string
+          workTime?: string
+        }>
+      }
+      const rows = Array.isArray(rawJson.rows) ? rawJson.rows : []
+      pvzList = rows
+        .filter((p) => p.address || p.name)
         .slice(0, 40)
         .map((p) => ({
-          code: p.code ?? '',
-          name: p.name ?? p.code ?? 'ПВЗ СДЭК',
-          address: p.location?.address ?? '',
-          workTime: p.work_time ?? '',
+          code: String(p.code ?? p.id ?? ''),
+          name: String(p.name ?? p.code ?? 'ПВЗ СДЭК'),
+          address: String(p.address ?? ''),
+          workTime: String(p.workTime ?? p.timetable ?? ''),
         }))
     }
 
     return {
       ok: tariffs.length > 0,
       isEstimate: false,
-      resolvedCityCode: toCode,
-      resolvedCityName: resolvedName,
+      resolvedCityCode: null,
+      resolvedCityName: cityName,
       tariffs,
       pvzList,
-      ...(tariffs.length === 0 ? { error: 'Нет доступных тарифов СДЭК для этого направления' } : {}),
+      ...(tariffs.length === 0 ? { error: 'Нет доступных тарифов СДЭК для этого города' } : {}),
     }
   } catch {
     return {
@@ -380,7 +355,7 @@ export async function calculateCdekShipping(input: {
       resolvedCityName: cityName,
       tariffs: [],
       pvzList: [],
-      error: 'СДЭК API временно недоступен. Попробуйте ещё раз.',
+      error: 'Сервис расчёта ApiShip временно недоступен. Попробуйте ещё раз.',
     }
   }
 }

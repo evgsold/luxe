@@ -43,6 +43,7 @@ import {
   type CurrencyCode,
   type CurrencyRatesData,
 } from "@/lib/currency"
+import { LEGAL_INFO } from "@/lib/legal"
 import type { DeliveryMethod } from "@/lib/supabase"
 import type { Product } from "@/types/data"
 
@@ -669,11 +670,7 @@ export default function OrderForm({
           >
             Отследить заказ
           </Link>
-          <CurrencySwitcher
-            initialCurrency={activeCurrency}
-            initialRates={activeRates}
-            compact
-          />
+          
         </div>
       </div>
 
@@ -1163,43 +1160,44 @@ export default function OrderForm({
                         />
                       </div>
 
-                      {orderTab === "custom" && (
-                        <>
-                          <div>
-                            <label
-                              htmlFor="customerTelegram"
-                              className="block text-xs uppercase tracking-[0.15em] text-[#8C7E72] mb-2 font-mono"
-                            >
-                              Telegram (для согласования макета)
-                            </label>
-                            <input
-                              id="customerTelegram"
-                              name="customerTelegram"
-                              type="text"
-                              maxLength={80}
-                              placeholder="@username"
-                              className="w-full min-h-[48px] px-4 py-3 bg-[#FAF7F2]/50 border border-[#E8DCC8] rounded-xl text-base sm:text-sm text-[#2C2416] placeholder:text-[#8C7E72]/50 focus:outline-none focus:border-[#2C2416]"
-                            />
-                          </div>
+                      <div className={orderTab === "catalog" ? "sm:col-span-2" : ""}>
+                        <label
+                          htmlFor="customerEmail"
+                          className="block text-xs uppercase tracking-[0.15em] text-[#8C7E72] mb-2 font-mono"
+                        >
+                          Email <span className="text-[#C17B5C]">(для отправки чека)</span>
+                        </label>
+                        <input
+                          id="customerEmail"
+                          name="customerEmail"
+                          type="email"
+                          autoComplete="email"
+                          maxLength={120}
+                          placeholder="alex@example.com"
+                          className="w-full min-h-[48px] px-4 py-3 bg-[#FAF7F2]/50 border border-[#E8DCC8] rounded-xl text-base sm:text-sm text-[#2C2416] placeholder:text-[#8C7E72]/50 focus:outline-none focus:border-[#2C2416]"
+                        />
+                        <p className="mt-1.5 text-[11px] text-[#8C7E72] leading-snug">
+                          На этот адрес мы отправим электронный чек заказа и код отслеживания.
+                        </p>
+                      </div>
 
-                          <div>
-                            <label
-                              htmlFor="customerEmail"
-                              className="block text-xs uppercase tracking-[0.15em] text-[#8C7E72] mb-2 font-mono"
-                            >
-                              Email
-                            </label>
-                            <input
-                              id="customerEmail"
-                              name="customerEmail"
-                              type="email"
-                              autoComplete="email"
-                              maxLength={120}
-                              placeholder="alex@example.com"
-                              className="w-full min-h-[48px] px-4 py-3 bg-[#FAF7F2]/50 border border-[#E8DCC8] rounded-xl text-base sm:text-sm text-[#2C2416] placeholder:text-[#8C7E72]/50 focus:outline-none focus:border-[#2C2416]"
-                            />
-                          </div>
-                        </>
+                      {orderTab === "custom" && (
+                        <div>
+                          <label
+                            htmlFor="customerTelegram"
+                            className="block text-xs uppercase tracking-[0.15em] text-[#8C7E72] mb-2 font-mono"
+                          >
+                            Telegram (для согласования макета)
+                          </label>
+                          <input
+                            id="customerTelegram"
+                            name="customerTelegram"
+                            type="text"
+                            maxLength={80}
+                            placeholder="@username"
+                            className="w-full min-h-[48px] px-4 py-3 bg-[#FAF7F2]/50 border border-[#E8DCC8] rounded-xl text-base sm:text-sm text-[#2C2416] placeholder:text-[#8C7E72]/50 focus:outline-none focus:border-[#2C2416]"
+                          />
+                        </div>
                       )}
                     </div>
 
@@ -1662,7 +1660,7 @@ export default function OrderForm({
                       <div className="flex items-baseline justify-between gap-4">
                         <div>
                           <span className="text-xs uppercase tracking-wider text-[#8C7E72] font-mono block">
-                            Итого ({activeCurrency})
+                            Итого
                           </span>
                           {activeCurrency !== "BYN" && activeRates.date && (
                             <span className="text-[11px] font-mono text-[#8C7E72]">
@@ -1670,14 +1668,20 @@ export default function OrderForm({
                             </span>
                           )}
                         </div>
-                        <span className="text-xl sm:text-2xl font-serif font-medium text-[#2C2416] text-right">
-                          {renderSummaryLine()}
-                        </span>
+                        <div className="flex items-center justify-end gap-2">
+                          <span className="text-xl sm:text-2xl font-serif font-medium text-[#2C2416] text-right">
+                            {renderSummaryLine()}
+                          </span>
+                          <CurrencySwitcher
+                            initialCurrency={activeCurrency}
+                            initialRates={activeRates}
+                          />
+                        </div>
                       </div>
 
                       {activeCurrency !== "BYN" && itemsTotal !== null && orderTab === "catalog" && (
                         <p className="text-[11px] text-[#8C7E72] leading-relaxed">
-                          Сумма в иностранной валюте указана справочно. Расчёты на территории РБ производятся в белорусских рублях ({formatMoney(itemsTotal, "BYN")}).
+                          Все валюты, кроме белорусских рублей (BYN), указаны исключительно для справки. Оплата осуществляется в BYN ({formatMoney(itemsTotal, "BYN")}).
                         </p>
                       )}
 
@@ -1743,7 +1747,7 @@ export default function OrderForm({
               </span>
 
               <Link
-                href="https://t.me/ViBo_30"
+                href={LEGAL_INFO.telegramPersonalUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="w-full min-h-[52px] flex items-center justify-between p-4 bg-white/70 hover:bg-white border border-[#E8DCC8] rounded-xl transition-all group"
@@ -1754,7 +1758,7 @@ export default function OrderForm({
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-mono text-[#8C7E72] group-hover:text-[#C17B5C] transition-colors">
-                    @ViBo_30
+                    {LEGAL_INFO.telegramPersonalLabel}
                   </span>
                   <ArrowRight className="w-4 h-4 text-[#8C7E72] group-hover:translate-x-0.5 group-hover:text-[#C17B5C] transition-all" />
                 </div>
@@ -1775,7 +1779,7 @@ export default function OrderForm({
               </button>
 
               <Link
-                href="https://www.instagram.com/3d_fabriq_minsk/"
+                href={LEGAL_INFO.instagramUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="w-full min-h-[52px] flex items-center justify-between p-4 bg-white/70 hover:bg-white border border-[#E8DCC8] rounded-xl transition-all group"
@@ -1788,9 +1792,7 @@ export default function OrderForm({
               </Link>
 
               <p className="text-xs text-[#8C7E72] font-mono leading-relaxed pt-2">
-                Минск, Беларусь • Доставка по Беларуси и в Россию.
-                <br />
-                Подтверждаем заказы в течение 24 часов.
+                {LEGAL_INFO.orderSchedule}
               </p>
             </div>
           </div>

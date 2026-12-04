@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { calculateCdekShipping } from '@/actions/cdek'
+import { sendOrderReceiptEmail } from '@/lib/mailer'
 import {
   PRIVATE_ORDERS_BUCKET,
   checkOrderRateLimit,
@@ -47,6 +48,7 @@ export interface CreateOrderResult {
   totalPrice?: number | null
   deliveryCost?: number | null
   deliveryCurrency?: string
+  emailSent?: boolean
   error?: string
 }
 
@@ -297,6 +299,26 @@ export async function createOrder(formData: FormData): Promise<CreateOrderResult
       return { ok: false, error: `Не удалось оформить заказ${detail}` }
     }
 
+    const emailSent = await sendOrderReceiptEmail({
+          orderId: Number(inserted.id),
+          trackingCode: String(inserted.tracking_code ?? trackingCode),
+          createdAt: new Date(),
+          customerName,
+          customerPhone,
+          customerEmail,
+          productName,
+          quantity,
+          unitPriceByn: unitPrice,
+          itemsTotalByn: itemsTotal,
+          deliveryMethod,
+          deliverySubtype,
+          deliveryAddress,
+          deliveryCost,
+          deliveryCurrency,
+          colorPreference,
+          comment,
+        })
+
     await recordOrderSubmission()
     await logAuditEvent('order.create', 'customer', {
       orderId: Number(inserted.id),
@@ -317,6 +339,7 @@ export async function createOrder(formData: FormData): Promise<CreateOrderResult
       totalPrice: itemsTotal,
       deliveryCost,
       deliveryCurrency,
+      emailSent,
     }
   } catch (err) {
     if (uploadedRefs.length > 0) await deleteImagesByUrls(uploadedRefs).catch(() => undefined)
@@ -441,6 +464,28 @@ export async function adminCreateOrder(formData: FormData): Promise<{ ok: boolea
   })
 
   revalidateOrders()
+  if (customerEmail) {
+    await sendOrderReceiptEmail({
+      orderId: Number(inserted.id),
+      trackingCode,
+      createdAt: new Date(),
+      customerName,
+      customerPhone,
+      customerEmail,
+      productName,
+      quantity,
+      unitPriceByn: unitPrice,
+      itemsTotalByn: itemsTotal,
+      deliveryMethod,
+      deliverySubtype: insertPayload.delivery_subtype,
+      deliveryAddress: insertPayload.delivery_address,
+      deliveryCost,
+      deliveryCurrency,
+      colorPreference,
+      comment,
+    }).catch(() => undefined)
+  }
+
   return { ok: true, orderId: Number(inserted.id) }
 }
 

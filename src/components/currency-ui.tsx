@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { Check, ChevronDown, Coins, X } from "lucide-react"
+import { Check, ChevronDown, X } from "lucide-react"
 import {
   getCurrencyPreference,
   getExchangeRates,
@@ -27,11 +27,9 @@ export interface CurrencyEventDetail {
 export function CurrencySwitcher({
   initialCurrency,
   initialRates,
-  compact = false,
 }: {
   initialCurrency?: CurrencyCode
   initialRates?: CurrencyRatesData
-  compact?: boolean
 }) {
   const [currency, setCurrency] = useState<CurrencyCode>(initialCurrency ?? "BYN")
   const [ratesData, setRatesData] = useState<CurrencyRatesData>(
@@ -99,64 +97,52 @@ export function CurrencySwitcher({
   const currentMeta = CURRENCIES.find((c) => c.code === currency) ?? CURRENCIES[0]
 
   const formatRateRow = (code: CurrencyCode) => {
-    if (code === "BYN") return "Базовая"
-    if (code === "RUB") return `100 ₽ = ${((safeRates.RUB ?? DEFAULT_RATES.RUB) * 100).toFixed(2)} Br`
-    return `1 = ${(safeRates[code] ?? DEFAULT_RATES[code]).toFixed(2)} Br`
+    if (code === "BYN") return "Основная"
+    if (code === "RUB") return `100 ₽ ≈ ${((safeRates.RUB ?? DEFAULT_RATES.RUB) * 100).toFixed(2)} Br`
+    return `1 ≈ ${(safeRates[code] ?? DEFAULT_RATES[code]).toFixed(2)} Br`
   }
 
   return (
-    <div ref={ref} className="relative inline-block shrink-0">
+    <div ref={ref} className="relative inline-flex items-center shrink-0">
+      {/* Незаметная компактная кнопка прямо возле цены */}
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        aria-label="Выбрать валюту"
-        className={`inline-flex items-center gap-2 border border-[#E8DCC8] hover:border-[#2C2416] bg-white/90 hover:bg-white rounded-full shadow-sm transition-all touch-manipulation ${
-          compact ? "min-h-[36px] pl-1.5 pr-3 py-1" : "min-h-[40px] pl-2 pr-3.5 py-1.5"
-        }`}
+        aria-label="Сменить валюту отображения"
+        title="Валюта отображения (BYN — основная, остальные для справки)"
+        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[11px] font-mono text-[#8C7E72] hover:text-[#2C2416] bg-[#F4EFEA]/70 hover:bg-[#E8DCC8]/60 border border-transparent hover:border-[#E8DCC8] transition-colors touch-manipulation"
       >
-        <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#F4EFEA] text-[#C17B5C] text-xs font-semibold font-mono">
-          {currentMeta.symbol}
-        </span>
-        <span className="font-mono font-semibold text-xs text-[#2C2416] tracking-wide">
-          {currentMeta.code}
-        </span>
+        <span>{currentMeta.code}</span>
         <ChevronDown
-          className={`w-3.5 h-3.5 text-[#8C7E72] transition-transform duration-200 ${
-            open ? "rotate-180" : ""
-          }`}
+          className={`w-3 h-3 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
         />
       </button>
 
       {open && (
         <>
-          {/* Затемнение на мобильных для bottom-sheet */}
           <div
             onClick={() => setOpen(false)}
             className="fixed inset-0 bg-black/25 backdrop-blur-[2px] z-40 sm:hidden"
             aria-hidden="true"
           />
 
-          {/* На телефоне — bottom sheet, на ПК — выпадающая карточка */}
-          <div className="fixed inset-x-3 bottom-3 z-50 sm:inset-auto sm:absolute sm:right-0 sm:mt-2 sm:w-80 bg-white border border-[#E8DCC8] rounded-2xl shadow-2xl p-4 space-y-3">
-            <div className="flex items-center justify-between border-b border-[#E8DCC8]/60 pb-2.5">
-              <div className="flex items-center gap-2">
-                <Coins className="w-4 h-4 text-[#C17B5C]" />
-                <span className="text-xs uppercase tracking-wider font-mono text-[#2C2416] font-semibold">
-                  Валюта расчёта
-                </span>
-              </div>
+          <div className="fixed inset-x-3 bottom-3 z-50 sm:inset-auto sm:absolute sm:left-0 sm:top-full sm:mt-2 sm:w-72 bg-white border border-[#E8DCC8] rounded-2xl shadow-2xl p-3.5 space-y-3 text-left">
+            <div className="flex items-center justify-between border-b border-[#E8DCC8]/60 pb-2">
+              <span className="text-[11px] uppercase tracking-wider font-mono text-[#6B5D4F] font-semibold">
+                Валюта
+              </span>
               <button
                 type="button"
                 onClick={() => setOpen(false)}
                 aria-label="Закрыть"
-                className="sm:hidden p-1.5 -mr-1 rounded-lg text-[#8C7E72] hover:bg-[#FAF7F2]"
+                className="sm:hidden p-1 -mr-1 rounded-lg text-[#8C7E72] hover:bg-[#FAF7F2]"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-1.5">
               {CURRENCIES.map((c) => {
                 const active = c.code === currency
                 return (
@@ -164,53 +150,34 @@ export function CurrencySwitcher({
                     key={c.code}
                     type="button"
                     onClick={() => applyCurrency(c.code)}
-                    className={`p-3 rounded-xl border text-left transition-all touch-manipulation flex flex-col justify-between gap-1.5 min-h-[68px] ${
+                    className={`p-2.5 rounded-xl border text-left transition-all touch-manipulation flex flex-col justify-between gap-1 ${
                       active
-                        ? "bg-[#2C2416] text-[#FAF7F2] border-[#2C2416] shadow-sm"
+                        ? "bg-[#2C2416] text-[#FAF7F2] border-[#2C2416]"
                         : "bg-[#FAF7F2]/60 hover:bg-[#FAF7F2] text-[#2C2416] border-[#E8DCC8]/80 hover:border-[#C17B5C]"
                     }`}
                   >
-                    <div className="flex items-center justify-between w-full">
-                      <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold">
-                        <span
-                          className={`inline-flex items-center justify-center w-5 h-5 rounded-full text-[11px] ${
-                            active
-                              ? "bg-[#C17B5C] text-[#FAF7F2]"
-                              : "bg-white text-[#C17B5C] border border-[#E8DCC8]"
-                          }`}
-                        >
-                          {c.symbol}
-                        </span>
-                        {c.code}
+                    <div className="flex items-center justify-between w-full font-mono text-xs font-semibold">
+                      <span>
+                        {c.code} ({c.symbol})
                       </span>
-                      {active && <Check className="w-3.5 h-3.5 text-[#C17B5C]" />}
+                      {active && <Check className="w-3 h-3 text-[#C17B5C]" />}
                     </div>
-
-                    <div>
-                      <div
-                        className={`text-[11px] font-medium leading-tight ${
-                          active ? "text-[#FAF7F2]/90" : "text-[#2C2416]"
-                        }`}
-                      >
-                        {c.shortName}
-                      </div>
-                      <div
-                        className={`text-[10px] font-mono mt-0.5 ${
-                          active ? "text-[#E8DCC8]/80" : "text-[#8C7E72]"
-                        }`}
-                      >
-                        {formatRateRow(c.code)}
-                      </div>
+                    <div
+                      className={`text-[10px] font-mono ${
+                        active ? "text-[#E8DCC8]/80" : "text-[#8C7E72]"
+                      }`}
+                    >
+                      {formatRateRow(c.code)}
                     </div>
                   </button>
                 )
               })}
             </div>
 
-            <div className="pt-2 border-t border-[#E8DCC8]/60 flex items-center justify-between text-[11px] font-mono text-[#8C7E72]">
-              <span>Актуальный курс</span>
-              <span>{ratesData.date || new Date().toLocaleDateString("ru-RU")}</span>
-            </div>
+            <p className="pt-2 border-t border-[#E8DCC8]/60 text-[10px] leading-snug text-[#8C7E72]">
+              Основная валюта расчёта — <b>BYN</b>. Другие валюты приведены{" "}
+              <b>только для справки</b> (курс от {ratesData.date || new Date().toLocaleDateString("ru-RU")}).
+            </p>
           </div>
         </>
       )}
@@ -267,7 +234,7 @@ export function PriceValue({
       {formatMoney(converted, currency)}
       {showBynNote && currency !== "BYN" && (
         <span className="ml-1.5 text-[11px] font-mono font-normal text-[#8C7E72]">
-          ({formatMoney(inByn, "BYN")})
+          (справочно · {formatMoney(inByn, "BYN")})
         </span>
       )}
     </span>

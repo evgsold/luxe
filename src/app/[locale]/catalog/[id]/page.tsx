@@ -17,6 +17,7 @@ import {
   submitProductReview,
 } from "@/actions/products"
 import { CurrencySwitcher, PriceValue } from "@/components/currency-ui"
+import { LEGAL_INFO } from "@/lib/legal"
 
 export const dynamic = "force-dynamic"
 
@@ -40,6 +41,7 @@ export default async function ProductPage({
   const sp = searchParams
   const safeLocale = locale?.replace(/[^a-zA-Z-]/g, "") || ""
   const catalogBase = safeLocale ? `/${safeLocale}/catalog` : "/catalog"
+  const paymentHref = safeLocale ? `/${safeLocale}/payment` : "/payment"
   const privacyHref = safeLocale ? `/${safeLocale}/privacy` : "/privacy"
 
   const product = await getProductById(id)
@@ -150,8 +152,6 @@ export default async function ProductPage({
           <span className="text-[#8C7E72]/60 shrink-0">/</span>
           <span className="text-[#2C2416] font-medium truncate">{product.name}</span>
         </nav>
-
-        <CurrencySwitcher initialCurrency={currency} initialRates={ratesData} compact />
       </div>
 
       {/* Основной блок */}
@@ -283,7 +283,7 @@ export default async function ProductPage({
                   </a>
                 )}
 
-                <div className="flex items-baseline gap-3 mb-2.5 flex-wrap">
+                <div className="flex items-center gap-2.5 mb-2.5 flex-wrap">
                   <PriceValue
                     amount={product.price}
                     initialCurrency={currency}
@@ -291,6 +291,7 @@ export default async function ProductPage({
                     showBynNote
                     className="text-2xl sm:text-3xl font-medium text-[#2C2416] font-sans"
                   />
+                  <CurrencySwitcher initialCurrency={currency} initialRates={ratesData} />
                   {product.oldPrice && product.oldPrice > product.price && (
                     <PriceValue
                       amount={product.oldPrice}
@@ -327,6 +328,11 @@ export default async function ProductPage({
                 </Link>
                 <p className="text-center text-xs text-[#8C7E72] mt-3">
                   Бережная доставка по всей Беларуси и в Россию • Ручная проверка
+                </p>
+                <p className="text-center text-xs mt-1.5">
+                  <Link href={paymentHref} className="underline text-[#6B5D4F] hover:text-[#C17B5C]">
+                    Способы оплаты, возврат и образец чека →
+                  </Link>
                 </p>
               </div>
 
@@ -376,6 +382,27 @@ export default async function ProductPage({
                       </dl>
                     </details>
                   )}
+
+                <details className="group py-2.5 sm:py-4">
+                  <summary className="list-none cursor-pointer [&::-webkit-details-marker]:hidden w-full min-h-[44px] flex items-center justify-between text-left py-1 touch-manipulation">
+                    <span className="text-xs uppercase tracking-[0.15em] text-[#8C7E72] font-semibold">
+                      Изготовитель, гарантия и сервис
+                    </span>
+                    <ChevronDown className="w-4 h-4 text-[#8C7E72] transition-transform duration-200 group-open:rotate-180" />
+                  </summary>
+                  <div className="space-y-2 text-xs sm:text-sm text-[#6B5D4F] pt-2 leading-relaxed">
+                    <p><b className="text-[#2C2416]">Изготовитель:</b> {LEGAL_INFO.operatorName}, {LEGAL_INFO.legalAddress}</p>
+                    <p><b className="text-[#2C2416]">Сервисная мастерская:</b> {LEGAL_INFO.serviceCenterInfo}</p>
+                    <p><b className="text-[#2C2416]">Гарантийный срок:</b> {product.specifications?.warranty || "12 месяцев"}</p>
+                    <p><b className="text-[#2C2416]">Срок службы:</b> не ограничен при соблюдении условий эксплуатации</p>
+                    <p><b className="text-[#2C2416]">Дата изготовления:</b> указывается на маркировке изделия / в сопроводительном документе (изготавливается под заказ или партией)</p>
+                    <p className="pt-1">
+                      <Link href={paymentHref} className="underline text-[#2C2416] hover:text-[#C17B5C]">
+                        Правила оплаты, доставки, возврата и образец чека →
+                      </Link>
+                    </p>
+                  </div>
+                </details>
               </div>
             </div>
           </div>

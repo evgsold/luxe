@@ -136,8 +136,6 @@ export default async function TrackOrderPage({
           <span className="mx-2 text-[#8C7E72]/50">/</span>
           <span className="text-[#2C2416]">Отслеживание заказа</span>
         </nav>
-
-        <CurrencySwitcher initialCurrency={currency} initialRates={ratesData} compact />
       </div>
 
       <section className="px-4 sm:px-8 lg:px-16 max-w-5xl mx-auto space-y-6 sm:space-y-8">
@@ -325,7 +323,7 @@ export default async function TrackOrderPage({
             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm border-t border-[#E8DCC8]/70 pt-5">
               <div>
                 <dt className="text-xs text-[#8C7E72] font-mono uppercase">Способ получения</dt>
-                <dd className="mt-1 font-medium">
+                <dd className="mt-1 font-medium flex flex-wrap items-center gap-2">
                   {DELIVERY_LABELS[trackedOrder.deliveryMethod] ?? trackedOrder.deliveryMethod}
                   {trackedOrder.deliverySubtype === 'pvz'
                     ? ' (до ПВЗ)'
